@@ -130,12 +130,11 @@ def run_clang_format_diff(args, file_name):
         print(" ".join(invocation))
         return [], []
     try:
-        with subprocess.Popen(' '.join(invocation),
+        with subprocess.Popen(invocation,
                               stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE,
                               universal_newlines=True,
-                              encoding='utf-8',
-                              shell=True) as proc:
+                              encoding='utf-8') as proc:
             outs = list(proc.stdout.readlines())
             errs = list(proc.stderr.readlines())
             proc.wait()
@@ -285,10 +284,9 @@ def main():
     parse_files = []
     if args.changed:
         with subprocess.Popen(
-            "git diff --name-only --cached",
+            ["git", "diff", "--name-only", "--cached"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            shell=True,
             universal_newlines=True
         ) as child:
             for line in child.communicate()[0].split("\n"):
