@@ -12,14 +12,16 @@ on:
 permissions: {}
 
 jobs:
-  release-branch-created:
-    name: Release Branch Created
+  determine-versions:
+    name: Determine Versions
     if: ${{ github.repository == 'electron/electron' && (github.event_name == 'workflow_dispatch' || (github.event.ref_type == 'branch' && endsWith(github.event.ref, '-x-y') && !startsWith(github.event.ref, 'roller'))) }}
     permissions:
       contents: read
-      pull-requests: write
-      repository-projects: write  # Required for labels
     runs-on: ubuntu-latest
+    outputs:
+      major: ${{ steps.check-major-version.outputs.MAJOR }}
+      next-unsupported-major: ${{ steps.determine-next-unsupported-major.outputs.NEXT_UNSUPPORTED_MAJOR }}
+      schedule: ${{ steps.determine-next-unsupported-major.outputs.SCHEDULE }}
     steps:
       - name: Determine Major Version
         id: check-major-version
@@ -61,13 +63,23 @@ jobs:
 
           echo "SCHEDULE=$SCHEDULE" >> "$GITHUB_OUTPUT"
           echo "NEXT_UNSUPPORTED_MAJOR=$NEXT_UNSUPPORTED_MAJOR" >> "$GITHUB_OUTPUT"
-      - name: New Release Branch Tasks
-        if: ${{ steps.check-major-version.outputs.MAJOR }}
+
+  manage-labels:
+    name: Manage Release Labels
+    needs: determine-versions
+    if: ${{ needs.determine-versions.outputs.major }}
+    permissions:
+      contents: read
+      pull-requests: write
+      repository-projects: write  # Required for labels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create and Update Labels
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: electron/electron
-          MAJOR: ${{ steps.check-major-version.outputs.MAJOR }}
-          NEXT_UNSUPPORTED_MAJOR: ${{ steps.determine-next-unsupported-major.outputs.NEXT_UNSUPPORTED_MAJOR }}
+          MAJOR: ${{ needs.determine-versions.outputs.major }}
+          NEXT_UNSUPPORTED_MAJOR: ${{ needs.determine-versions.outputs.next-unsupported-major }}
         run: |
           PREVIOUS_MAJOR=$((MAJOR - 1))
           UNSUPPORTED_MAJOR=$((NEXT_UNSUPPORTED_MAJOR - 1))
@@ -96,21 +108,28 @@ jobs:
               echo $PULL_REQUESTS | xargs -n 1 gh pr edit --add-label target/$MAJOR-x-y || true
             fi
           done
+
+  manage-project-boards:
+    name: Manage Release Project Boards
+    needs: determine-versions
+    if: ${{ needs.determine-versions.outputs.major }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-slim
+    steps:
       - name: Generate GitHub App token
-        if: ${{ steps.check-major-version.outputs.MAJOR }}
         uses: electron/github-app-auth-action@e14e47722ed120360649d0789e25b9baece12725 # v2.0.0
         id: generate-token
         with:
           creds: ${{ secrets.RELEASE_BOARD_GH_APP_CREDS }}
           org: electron
       - name: Generate Release Project Board Metadata
-        if: ${{ steps.check-major-version.outputs.MAJOR }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         id: generate-project-metadata
         env:
-          MAJOR: ${{ steps.check-major-version.outputs.MAJOR }}
-          NEXT_UNSUPPORTED_MAJOR: ${{ steps.determine-next-unsupported-major.outputs.NEXT_UNSUPPORTED_MAJOR }}
-          SCHEDULE: ${{ steps.determine-next-unsupported-major.outputs.SCHEDULE }}
+          MAJOR: ${{ needs.determine-versions.outputs.major }}
+          NEXT_UNSUPPORTED_MAJOR: ${{ needs.determine-versions.outputs.next-unsupported-major }}
+          SCHEDULE: ${{ needs.determine-versions.outputs.schedule }}
         with:
           script: |
             const schedule = JSON.parse(process.env.SCHEDULE)
@@ -156,7 +175,6 @@ jobs:
                 "next-alpha-date": nextAlphaDate.toISOString().split('T')[0],
             }))
       - name: Create Release Project Board
-        if: ${{ steps.check-major-version.outputs.MAJOR }}
         uses: dsanders11/project-actions/copy-project@2134fe7cc71c58b7ae259c82a8e63c6058255678 # v1.7.0
         id: create-release-board
         with:
@@ -170,13 +188,7 @@ jobs:
           template-view: ${{ steps.generate-project-metadata.outputs.template-view }}
           title: ${{ steps.generate-project-metadata.outputs.major }}-x-y
           token: ${{ steps.generate-token.outputs.token }}
-      - name: Dump Release Project Board Contents
-        if: ${{ steps.check-major-version.outputs.MAJOR }}
-        run: gh project item-list ${{ steps.create-release-board.outputs.number }} --owner electron --format json | jq
-        env:
-          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
       - name: Find Previous Release Project Board
-        if: ${{ steps.check-major-version.outputs.MAJOR }}
         uses: dsanders11/project-actions/find-project@2134fe7cc71c58b7ae259c82a8e63c6058255678 # v1.7.0
         id: find-prev-release-board
         with:
